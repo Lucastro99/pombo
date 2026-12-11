@@ -5,8 +5,8 @@ import { buildApp } from "../src/api/app.ts";
 import { db } from "../src/db/client.ts";
 import { deliveries } from "../src/db/schema.ts";
 
-// Runs against the Postgres from `docker compose up`. Each test uses a unique
-// event type, so tests never see each other's rows and nothing is truncated.
+// Each test uses a unique event type, so the tests in this file never see each
+// other's rows.
 const app = buildApp({ apiKey: "test", logger: false });
 const headers = { authorization: "Bearer test" };
 

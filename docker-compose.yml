@@ -15,17 +15,31 @@ services:
       timeout: 2s
       retries: 15
 
-  api:
+  migrate:
     build: .
-    command: sh -c "node src/db/migrate.ts && node src/api/main.ts"
-    environment:
+    command: node src/db/migrate.ts
+    environment: &database
       DATABASE_URL: postgres://pombo:pombo@postgres:5432/pombo
-      API_KEY: dev-key
-    ports:
-      - "127.0.0.1:4500:4500"
     depends_on:
       postgres:
         condition: service_healthy
+
+  api:
+    build: .
+    environment:
+      <<: *database
+      API_KEY: dev-key
+    ports:
+      - "127.0.0.1:4500:4500"
+    depends_on: &migrated
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    build: .
+    command: node src/worker/main.ts
+    environment: *database
+    depends_on: *migrated
 
 volumes:
   pgdata:
