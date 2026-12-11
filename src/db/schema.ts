@@ -51,7 +51,7 @@ export const deliveries = pgTable(
       .references(() => events.id),
     endpointId: uuid()
       .notNull()
-      .references(() => endpoints.id),
+      .references(() => endpoints.id, { onDelete: "cascade" }),
     status: deliveryStatus().notNull().default("pending"),
     attempts: integer().notNull().default(0),
     nextAttemptAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -73,7 +73,7 @@ export const deliveryAttempts = pgTable(
     id: id(),
     deliveryId: uuid()
       .notNull()
-      .references(() => deliveries.id),
+      .references(() => deliveries.id, { onDelete: "cascade" }),
     attemptNumber: integer().notNull(),
     // Null when the request never got a response (timeout, DNS, refused).
     responseStatus: integer(),
