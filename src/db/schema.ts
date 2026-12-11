@@ -23,6 +23,9 @@ export const endpoints = pgTable("endpoints", {
   // Kept in plaintext because the worker needs it to sign every request.
   secret: text().notNull(),
   eventTypes: text().array().notNull(),
+  // Circuit breaker state: deliveries are not attempted while paused.
+  consecutiveFailures: integer().notNull().default(0),
+  pausedUntil: timestamp({ withTimezone: true }),
   createdAt: createdAt(),
 });
 

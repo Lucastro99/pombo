@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
-import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { fetch } from "undici";
 import { db } from "../db/client.ts";
 import {
   deliveries,
@@ -7,36 +8,57 @@ import {
   endpoints,
   events,
 } from "../db/schema.ts";
+import { hasPrivateHost, webhookAgent } from "../ssrf.ts";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 // Must outlast the request timeout, or a slow delivery could be claimed twice.
 const LEASE_SECONDS = 30;
 const RESPONSE_BODY_LIMIT = 1_000;
 
+export const MAX_ATTEMPTS = 8;
+// An endpoint that fails this many times in a row is paused for the cooldown,
+// so a dead receiver does not burn through the attempts of every delivery.
+export const BREAKER_THRESHOLD = 5;
+const BREAKER_COOLDOWN_SECONDS = 300;
+
 /**
- * Claims up to `limit` due deliveries for this worker.
+ * Seconds to wait before the next attempt: 10s, 40s, ~3min, ~11min, ~43min,
+ * ~3h, ~11h. Jitter spreads each delay over its upper half, so deliveries that
+ * failed together do not all come back in the same instant.
+ */
+export function backoffSeconds(attempt: number, random = Math.random()) {
+  const delay = 10 * 4 ** (attempt - 1);
+  return delay * (0.5 + random / 2);
+}
+
+/**
+ * Claims up to `limit` due deliveries. SKIP LOCKED makes concurrent workers
+ * pass over rows being claimed by another worker instead of waiting on them.
  *
- * SKIP LOCKED lets concurrent workers pass over rows another worker is
- * claiming instead of waiting on them, so no two workers get the same row.
- *
- * Claiming pushes next_attempt_at into the future, which works as a lease: if
- * the worker crashes mid-delivery, the row simply becomes due again when the
- * lease runs out. No separate lock column or reaper process is needed.
+ * Claiming pushes next_attempt_at forward, which acts as a lease: if the
+ * worker crashes, the row becomes due again on its own. Deliveries to a paused
+ * endpoint are skipped without spending an attempt.
  */
 export async function claim(limit: number) {
   const due = db.$with("due").as(
     db
       .select({ id: deliveries.id })
       .from(deliveries)
+      .innerJoin(endpoints, eq(endpoints.id, deliveries.endpointId))
       .where(
         and(
           eq(deliveries.status, "pending"),
           lte(deliveries.nextAttemptAt, sql`now()`),
+          or(
+            isNull(endpoints.pausedUntil),
+            lte(endpoints.pausedUntil, sql`now()`),
+          ),
         ),
       )
       .orderBy(deliveries.nextAttemptAt)
       .limit(limit)
-      .for("update", { skipLocked: true }),
+      // Lock only the delivery rows; the endpoint row stays free for others.
+      .for("update", { of: deliveries, skipLocked: true }),
   );
   const claimed = await db
     .with(due)
@@ -57,6 +79,7 @@ export async function claim(limit: number) {
       type: events.type,
       payload: events.payload,
       createdAt: events.createdAt,
+      endpointId: endpoints.id,
       url: endpoints.url,
       secret: endpoints.secret,
     })
@@ -98,7 +121,12 @@ export async function deliver(job: Job) {
   let error: string | undefined;
   const startedAt = performance.now();
   try {
+    // IP literals never go through DNS, so the agent's lookup guard cannot
+    // see them. Redirects are not followed for the same reason.
+    if (hasPrivateHost(job.url)) throw new Error("private address");
     const response = await fetch(job.url, {
+      dispatcher: webhookAgent,
+      redirect: "manual",
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -130,13 +158,46 @@ export async function deliver(job: Job) {
       error,
       durationMs,
     });
-    // A failed delivery stays pending and is retried when its lease expires.
     if (succeeded) {
       await tx
         .update(deliveries)
         .set({ status: "succeeded" })
         .where(eq(deliveries.id, job.id));
+      // Close the breaker. The extra condition skips the write on the happy
+      // path, where the endpoint was already healthy.
+      await tx
+        .update(endpoints)
+        .set({ consecutiveFailures: 0, pausedUntil: null })
+        .where(
+          and(
+            eq(endpoints.id, job.endpointId),
+            gt(endpoints.consecutiveFailures, 0),
+          ),
+        );
+      return;
     }
+
+    await tx
+      .update(deliveries)
+      .set(
+        job.attempts >= MAX_ATTEMPTS
+          ? { status: "dead" }
+          : {
+              nextAttemptAt: sql`now() + make_interval(secs => ${backoffSeconds(job.attempts)})`,
+            },
+      )
+      .where(eq(deliveries.id, job.id));
+    await tx
+      .update(endpoints)
+      .set({
+        consecutiveFailures: sql`${endpoints.consecutiveFailures} + 1`,
+        pausedUntil: sql`case
+          when ${endpoints.consecutiveFailures} + 1 >= ${BREAKER_THRESHOLD}
+          then now() + make_interval(secs => ${BREAKER_COOLDOWN_SECONDS})
+          else ${endpoints.pausedUntil}
+        end`,
+      })
+      .where(eq(endpoints.id, job.endpointId));
   });
 
   console.log(

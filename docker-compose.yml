@@ -18,8 +18,11 @@ services:
   migrate:
     build: .
     command: node src/db/migrate.ts
-    environment: &database
+    environment: &environment
       DATABASE_URL: postgres://pombo:pombo@postgres:5432/pombo
+      # Lets local receivers on private addresses get deliveries. Leave unset
+      # anywhere the API is reachable by people you do not trust.
+      ALLOW_PRIVATE_ENDPOINTS: "true"
     depends_on:
       postgres:
         condition: service_healthy
@@ -27,7 +30,7 @@ services:
   api:
     build: .
     environment:
-      <<: *database
+      <<: *environment
       API_KEY: dev-key
     ports:
       - "127.0.0.1:4500:4500"
@@ -38,7 +41,9 @@ services:
   worker:
     build: .
     command: node src/worker/main.ts
-    environment: *database
+    # Longer than the 10s request timeout, so in-flight deliveries can finish.
+    stop_grace_period: 15s
+    environment: *environment
     depends_on: *migrated
 
 volumes:

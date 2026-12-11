@@ -9,7 +9,11 @@ testDatabaseUrl.pathname = "/pombo_test";
 
 export default defineConfig({
   test: {
-    env: { DATABASE_URL: testDatabaseUrl.href },
+    env: {
+      DATABASE_URL: testDatabaseUrl.href,
+      // The test receiver listens on 127.0.0.1.
+      ALLOW_PRIVATE_ENDPOINTS: "true",
+    },
     globalSetup: "./test/global-setup.ts",
     // Test files share one database.
     fileParallelism: false,
