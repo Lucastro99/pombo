@@ -1,2 +1,5 @@
 node_modules
 .env
+dashboard/dist
+CLAUDE.md
+.claude

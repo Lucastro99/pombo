@@ -187,3 +187,12 @@ test("deliveries to private addresses are refused, by IP literal or by DNS", asy
     "Error: private address",
   ]);
 });
+
+test("an unresolvable host is recorded as a failed attempt", async () => {
+  await enqueue(1, "http://nowhere.invalid/hook");
+
+  await runOnce(10);
+
+  const [attempt] = await db.select().from(deliveryAttempts);
+  expect(attempt?.error).toContain("ENOTFOUND");
+});

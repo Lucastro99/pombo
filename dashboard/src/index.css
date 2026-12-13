@@ -1,0 +1,305 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-ink: #050507;
+  --color-surface: #0a0a10;
+  --color-card: #0d0d14;
+  --color-primary: #7c3aed;
+  --color-accent: #a78bfa;
+  --color-accent-light: #c4b5fd;
+
+  --shadow-glow: 0 0 40px rgba(124, 58, 237, 0.3);
+  --shadow-lift: 0 30px 80px rgba(0, 0, 0, 0.5);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --animate-shimmer: shimmer 1.8s linear infinite;
+  --animate-rise: rise 0.4s var(--ease-out-expo) both;
+  --animate-arrive: rise 0.4s var(--ease-out-expo) both, flash 1.4s ease-out;
+  --animate-pop: pop 0.4s var(--ease-out-expo);
+  --animate-shake: shake 0.4s var(--ease-out-expo);
+  --animate-grow: grow 0.4s var(--ease-out-expo) both;
+  --animate-enter: enter 0.4s var(--ease-out-expo) both;
+  --animate-leave: leave 0.3s ease-in forwards;
+  --animate-drift: drift 14s ease-in-out infinite;
+
+  /* --from sets the side a screen slides in from, following the tab order. */
+  @keyframes enter {
+    from {
+      opacity: 0;
+      translate: var(--from, 0) 0;
+    }
+  }
+
+  @keyframes leave {
+    to {
+      opacity: 0;
+      scale: 0.96;
+    }
+  }
+  --animate-breathe: breathe 8s ease-in-out infinite;
+
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 8px;
+    }
+  }
+
+  @keyframes flash {
+    from {
+      background-color: rgba(124, 58, 237, 0.18);
+    }
+  }
+
+  @keyframes pop {
+    40% {
+      scale: 1.12;
+    }
+  }
+
+  @keyframes shake {
+    25% {
+      translate: -6px 0;
+    }
+    50% {
+      translate: 5px 0;
+    }
+    75% {
+      translate: -3px 0;
+    }
+  }
+
+  @keyframes grow {
+    from {
+      scale: 1 0;
+    }
+  }
+
+  @keyframes drift {
+    50% {
+      translate: -40px 30px;
+    }
+  }
+
+  @keyframes breathe {
+    50% {
+      opacity: 0.55;
+    }
+  }
+}
+
+@layer base {
+  :root {
+    --rail: 26rem;
+    color-scheme: dark;
+    /* The delivery list pins its scroll position itself. */
+    overflow-anchor: none;
+    /* Keeps focused elements clear of the sticky header and the tab bar. */
+    scroll-padding: 5rem 0 6rem;
+    scrollbar-color: rgba(124, 58, 237, 0.3) transparent;
+  }
+
+  @media (width >= 80rem) {
+    :root {
+      --rail: 30rem;
+    }
+  }
+
+  body {
+    @apply bg-ink font-sans text-white antialiased;
+  }
+
+  ::selection {
+    background: rgba(124, 58, 237, 0.4);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+/*
+ * Dialogs enter from @starting-style and leave by keeping display and the top
+ * layer alive (allow-discrete) until the slide finishes.
+ */
+@layer components {
+  .sheet {
+    margin: auto auto 0;
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - 2rem);
+    padding: 0 0 env(safe-area-inset-bottom);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 1.75rem 1.75rem 0 0;
+    background: linear-gradient(180deg, #13121d, var(--color-surface) 40%);
+    color: inherit;
+    box-shadow:
+      var(--shadow-lift),
+      0 0 80px rgba(124, 58, 237, 0.12);
+    translate: 0 100%;
+    transition:
+      translate 0.4s var(--ease-out-expo),
+      scale 0.4s var(--ease-out-expo),
+      opacity 0.3s,
+      overlay 0.4s allow-discrete,
+      display 0.4s allow-discrete;
+
+    &[open] {
+      translate: 0 0;
+    }
+
+    @starting-style {
+      &[open] {
+        translate: 0 100%;
+      }
+    }
+
+    &::backdrop {
+      background: rgba(5, 5, 7, 0);
+      backdrop-filter: blur(0);
+      transition:
+        background-color 0.3s,
+        backdrop-filter 0.3s,
+        overlay 0.4s allow-discrete,
+        display 0.4s allow-discrete;
+    }
+
+    &[open]::backdrop {
+      background: rgba(5, 5, 7, 0.7);
+      backdrop-filter: blur(6px);
+    }
+
+    @starting-style {
+      &[open]::backdrop {
+        background: rgba(5, 5, 7, 0);
+        backdrop-filter: blur(0);
+      }
+    }
+
+    @media (width >= 40rem) {
+      margin: auto;
+      width: min(32rem, calc(100% - 3rem));
+      padding: 0;
+      border-radius: 1.75rem;
+      opacity: 0;
+      translate: 0 16px;
+      scale: 0.97;
+
+      &[open] {
+        opacity: 1;
+        scale: 1;
+      }
+
+      @starting-style {
+        &[open] {
+          opacity: 0;
+          translate: 0 16px;
+          scale: 0.97;
+        }
+      }
+    }
+  }
+
+  html:has(.sheet[open]) {
+    overflow: hidden;
+  }
+}
+
+/* Signing in and out swaps the whole screen, so it runs as a view transition. */
+::view-transition-old(root) {
+  animation: 0.2s ease-in both fade-out;
+}
+
+::view-transition-new(root) {
+  animation: 0.4s var(--ease-out-expo) both rise;
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+
+/*
+ * One rule instead of a motion-reduce variant on every animated element. It is
+ * left outside any layer because unlayered styles beat all of Tailwind's
+ * layers, which is what lets it work without !important.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+}
+
+@utility glass {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(24px);
+}
+
+@utility text-gradient {
+  background: linear-gradient(180deg, #fff 30%, rgba(255, 255, 255, 0.55));
+  background-clip: text;
+  color: transparent;
+}
+
+/* A 1px violet gradient border drawn by a masked pseudo-element. */
+@utility gradient-border {
+  position: relative;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background: linear-gradient(
+      135deg,
+      rgba(124, 58, 237, 0.5),
+      transparent 45%,
+      rgba(167, 139, 250, 0.25)
+    );
+    mask:
+      linear-gradient(#fff 0 0) content-box exclude,
+      linear-gradient(#fff 0 0);
+    pointer-events: none;
+  }
+}
+
+@utility noise {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+@utility skeleton {
+  border-radius: 9999px;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.04) 25%,
+      rgba(255, 255, 255, 0.09) 50%,
+      rgba(255, 255, 255, 0.04) 75%
+    )
+    0 0 / 200% 100%;
+  animation: var(--animate-shimmer);
+}

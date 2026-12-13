@@ -1,14 +1,27 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
-import Fastify from "fastify";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import fastifyStatic from "@fastify/static";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
+import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 import { db } from "../db/client.ts";
-import { deliveries, endpoints, events } from "../db/schema.ts";
+import {
+  deliveries,
+  deliveryAttempts,
+  deliveryStatus,
+  endpoints,
+  events,
+} from "../db/schema.ts";
+import { hasPrivateHost } from "../ssrf.ts";
 
 const idParams = z.object({ id: z.uuid() });
 
 const endpointBody = z.object({
-  url: z.url({ protocol: /^https?$/ }),
+  // Hostnames are checked at delivery time, when they are actually resolved.
+  url: z
+    .url({ protocol: /^https?$/, abort: true })
+    .refine((url) => !hasPrivateHost(url), "must not be a private address"),
   eventTypes: z.array(z.string().min(1)).min(1),
 });
 
@@ -18,6 +31,30 @@ const eventBody = z.object({
 });
 
 const idempotencyKey = z.string().min(1).max(255).optional();
+
+const deliveriesQuery = z.object({
+  status: z.enum(deliveryStatus.enumValues).optional(),
+  // Cursor: the id of the last delivery on the previous page.
+  before: z.uuid().optional(),
+});
+
+const deliveryView = {
+  id: deliveries.id,
+  status: deliveries.status,
+  attempts: deliveries.attempts,
+  nextAttemptAt: deliveries.nextAttemptAt,
+  createdAt: deliveries.createdAt,
+  eventType: events.type,
+  payload: events.payload,
+  url: endpoints.url,
+};
+
+const selectDeliveries = () =>
+  db
+    .select(deliveryView)
+    .from(deliveries)
+    .innerJoin(events, eq(events.id, deliveries.eventId))
+    .innerJoin(endpoints, eq(endpoints.id, deliveries.endpointId));
 
 // The signing secret is returned once, on creation, and never again.
 const endpointView = {
@@ -29,11 +66,27 @@ const endpointView = {
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest();
 
+// Built by `npm run build` in dashboard/, and by the Dockerfile.
+const dashboardDist = fileURLToPath(
+  new URL("../../dashboard/dist", import.meta.url),
+);
+
 export function buildApp(options: { apiKey: string; logger: boolean }) {
   const app = Fastify({ logger: options.logger });
 
+  // The dashboard is public static files; it asks the user for the API key.
+  // Only the routes registered inside apiRoutes sit behind authentication.
+  if (existsSync(dashboardDist)) {
+    app.register(fastifyStatic, { root: dashboardDist });
+  }
+  app.register(async (api) => apiRoutes(api, options.apiKey));
+
+  return app;
+}
+
+function apiRoutes(app: FastifyInstance, apiKey: string) {
   // Hashing both sides gives timingSafeEqual the equal-length inputs it needs.
-  const expectedAuth = sha256(`Bearer ${options.apiKey}`);
+  const expectedAuth = sha256(`Bearer ${apiKey}`);
   app.addHook("onRequest", async (request, reply) => {
     const given = sha256(request.headers.authorization ?? "");
     if (!timingSafeEqual(given, expectedAuth)) {
@@ -129,5 +182,43 @@ export function buildApp(options: { apiKey: string; logger: boolean }) {
     return original;
   });
 
-  return app;
+  app.get("/deliveries", (request) => {
+    const { status, before } = deliveriesQuery.parse(request.query);
+    // Ids are UUIDv7, so ordering by id is ordering by creation time.
+    return selectDeliveries()
+      .where(
+        and(
+          status ? eq(deliveries.status, status) : undefined,
+          before ? lt(deliveries.id, before) : undefined,
+        ),
+      )
+      .orderBy(desc(deliveries.id))
+      .limit(50);
+  });
+
+  app.get("/deliveries/:id", async (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    const [delivery] = await selectDeliveries().where(eq(deliveries.id, id));
+    if (!delivery) {
+      return reply.code(404).send({ error: "delivery not found" });
+    }
+    const attempts = await db
+      .select()
+      .from(deliveryAttempts)
+      .where(eq(deliveryAttempts.deliveryId, id))
+      .orderBy(deliveryAttempts.attemptNumber);
+    return { ...delivery, attempts };
+  });
+
+  // Manual replay: puts the delivery back in the queue for one more attempt,
+  // whatever its current status.
+  app.post("/deliveries/:id/retry", async (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    const [delivery] = await db
+      .update(deliveries)
+      .set({ status: "pending", nextAttemptAt: sql`now()` })
+      .where(eq(deliveries.id, id))
+      .returning({ id: deliveries.id });
+    return delivery ?? reply.code(404).send({ error: "delivery not found" });
+  });
 }

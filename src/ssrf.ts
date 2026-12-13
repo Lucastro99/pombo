@@ -45,9 +45,12 @@ export function hasPrivateHost(url: string) {
 // which the hostname could start resolving somewhere else.
 const guardedLookup: LookupFunction = (hostname, options, callback) => {
   lookup(hostname, options, (error, address, family) => {
+    if (error) return callback(error, address, family);
     const resolved = Array.isArray(address) ? address : [{ address }];
-    const blocked = resolved.find((entry) => isPrivateAddress(entry.address));
-    if (!error && blocked && !privateAllowed()) {
+    if (
+      !privateAllowed() &&
+      resolved.some((r) => isPrivateAddress(r.address))
+    ) {
       error = new Error(`${hostname} resolves to a private address`);
     }
     callback(error, address, family);

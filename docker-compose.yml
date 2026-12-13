@@ -34,6 +34,7 @@ services:
       API_KEY: dev-key
     ports:
       - "127.0.0.1:4500:4500"
+    restart: on-failure
     depends_on: &migrated
       migrate:
         condition: service_completed_successfully
@@ -43,6 +44,7 @@ services:
     command: node src/worker/main.ts
     # Longer than the 10s request timeout, so in-flight deliveries can finish.
     stop_grace_period: 15s
+    restart: on-failure
     environment: *environment
     depends_on: *migrated
 
