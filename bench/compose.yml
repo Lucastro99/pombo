@@ -1,0 +1,13 @@
+# Overlay for bench/run.sh: a receiver that counts what it gets, plus k6.
+services:
+  receiver:
+    image: node:24-slim
+    command: node /bench/receiver.js
+    volumes:
+      - ./bench:/bench:ro
+
+  k6:
+    image: grafana/k6
+    profiles: [tools]
+    volumes:
+      - ./bench:/bench:ro

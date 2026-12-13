@@ -121,6 +121,13 @@
     @apply bg-ink font-sans text-white antialiased;
   }
 
+  /* Tailwind 4 resets buttons to the default cursor. */
+  button:enabled,
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+
   ::selection {
     background: rgba(124, 58, 237, 0.4);
   }
