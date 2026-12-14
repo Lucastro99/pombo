@@ -12,6 +12,8 @@ over signed HTTP, until the receiver accepts it or the delivery is declared dead
 ![Postgres 18](https://img.shields.io/badge/postgres-18-4169E1?logo=postgresql&logoColor=white)
 ![Fastify](https://img.shields.io/badge/fastify-5-000000?logo=fastify&logoColor=white)
 ![React 19](https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=black)
+![OpenAPI](https://img.shields.io/badge/openapi-docs-6BA539?logo=openapiinitiative&logoColor=white)
+![MCP](https://img.shields.io/badge/mcp-server-D97757)
 ![No Redis](https://img.shields.io/badge/redis-not%20needed-7C3AED)
 
 ![Dashboard](docs/dashboard.gif)
@@ -29,6 +31,7 @@ over signed HTTP, until the receiver accepts it or the delivery is declared dead
 - [How it works](#how-it-works)
 - [Receiving webhooks](#receiving-webhooks)
 - [API](#api)
+- [MCP server](#mcp-server)
 - [Dashboard](#dashboard)
 - [Benchmarks](#benchmarks)
 - [Trade-offs](#trade-offs)
@@ -59,6 +62,8 @@ parts and one transaction where others need two systems to agree.
 | **Signed requests** | HMAC-SHA256 over timestamp and body, so receivers can reject forgeries and replays. |
 | **SSRF protection** | Private addresses are refused inside the DNS lookup itself, which closes DNS rebinding. |
 | **Dashboard** | Deliveries with every attempt, endpoint management, manual replay, and an event sender. |
+| **API reference** | Interactive OpenAPI docs at `/docs`, generated from the schemas that validate requests. |
+| **MCP server** | Eight tools that let an AI assistant inspect deliveries, replay them and manage endpoints. |
 
 ## Quick start
 
@@ -66,7 +71,8 @@ parts and one transaction where others need two systems to agree.
 docker compose up --build
 ```
 
-Open http://localhost:4500 and sign in with the API key `dev-key`.
+Open http://localhost:4500 and sign in with the API key `dev-key`. The API reference is at
+http://localhost:4500/docs.
 
 Register an endpoint and send it an event, from the dashboard or with `curl`:
 
@@ -84,7 +90,8 @@ The first call returns the endpoint's signing secret. It is shown only once.
 
 ## Architecture
 
-Three processes from one codebase, and one database.
+Three processes from one codebase, and one database. An optional fourth, the
+[MCP server](#mcp-server), is a client of the API like any other.
 
 ```mermaid
 flowchart LR
@@ -293,6 +300,51 @@ failing fields.
 | `GET /deliveries/:id` | One delivery with every attempt made. |
 | `POST /deliveries/:id/retry` | Put a delivery back in the queue immediately. |
 
+Interactive documentation is served at `/docs`, public like the dashboard, with the OpenAPI
+document at `/docs/openapi.json`. Both are generated from the same Zod schemas that validate
+requests and encode responses, so the docs cannot drift from what the API accepts and returns.
+
+## MCP server
+
+`src/mcp/main.ts` is an [MCP](https://modelcontextprotocol.io) server over stdio, so an AI
+assistant can operate pombo. It is a client of the HTTP API, not of the database:
+authentication and validation stay in the API, and a rejected request comes back to the
+model as a tool error with the API's message.
+
+| Tool | |
+|---|---|
+| `list_deliveries` | Deliveries, newest first, by status, with the `before` cursor. Read-only. |
+| `get_delivery` | One delivery with every attempt. Read-only. |
+| `retry_delivery` | Put a delivery back in the queue, which is how a dead one is replayed. |
+| `list_endpoints` | Endpoints and their event types. Read-only. |
+| `create_endpoint` | Register an endpoint. Returns its signing secret, once. |
+| `update_endpoint` | Replace an endpoint's URL and event types. Destructive. |
+| `delete_endpoint` | Delete an endpoint and its deliveries. Destructive. |
+| `send_event` | Send an event, with an optional idempotency key. |
+
+With the API running, register it in Claude Code:
+
+```bash
+claude mcp add pombo --env POMBO_API_KEY=dev-key -- node /path/to/pombo/src/mcp/main.ts
+```
+
+or in Claude Desktop's `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "pombo": {
+      "command": "node",
+      "args": ["/path/to/pombo/src/mcp/main.ts"],
+      "env": { "POMBO_URL": "http://localhost:4500", "POMBO_API_KEY": "dev-key" }
+    }
+  }
+}
+```
+
+`POMBO_URL` defaults to `http://localhost:4500`. `POMBO_API_KEY` is required. The `node` on
+the path must be Node 24, which runs the TypeScript source directly.
+
 ## Dashboard
 
 Served by the API at `/`, and built for a phone as much as for a desktop.
@@ -401,7 +453,8 @@ against a real Postgres because that is where the interesting behaviour lives:
 
 ```
 src/
-  api/        routes, auth, validation
+  api/        routes, auth, validation, OpenAPI docs
+  mcp/        MCP server, a client of the API
   worker/     claim, deliver, retry, breaker
   db/         schema, client, migration runner
   ssrf.ts     address checks and the guarded HTTP agent
@@ -414,7 +467,7 @@ bench/        load and chaos benchmark
 ### Stack
 
 TypeScript, Node 24, Fastify, Zod, Drizzle as a typed SQL builder, undici, Postgres 18,
-Vitest, Biome. React 19, Vite and Tailwind for the dashboard.
+Vitest, Biome. OpenAPI through `@fastify/swagger` with Scalar, and the official MCP SDK. React 19, Vite and Tailwind for the dashboard.
 
 ## Known limits and future work
 
